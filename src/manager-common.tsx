@@ -54,7 +54,7 @@ export function useWork() {
 
 export function Choices<T extends string>({items,value,select}:{items:readonly T[];value:T;select:(item:T)=>void}) {
   return <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>{items.map(item=>
-    <Button key={item} label={item} secondary={value!==item} onPress={()=>select(item)}/>)}</View>;
+    <Button key={item} selected={value===item} label={item} secondary={value!==item} onPress={()=>select(item)}/>)}</View>;
 }
 
 // Older report and history RPCs return a legacy label for pending attendance.

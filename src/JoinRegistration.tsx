@@ -13,10 +13,10 @@ export type Face=string|null;
 export type SavedDraft={id:string;email:string;profile:Profile;face:Face};
 type Invitation={rt:string;room:string;name:string;phone:string;address:string|null;submitted:boolean};
 
-export function ProfileFields({profile,change}:{profile:Profile;change:(profile:Profile)=>void}){
+export function ProfileFields({profile,change,phoneHint,editPhone}:{phoneHint?:string;editPhone?:()=>void;profile:Profile;change:(profile:Profile)=>void}){
   return <>
     <Field label="Nama warga" value={profile.name} onChangeText={name=>change({...profile,name})}/>
-    <Field label="Nomor WhatsApp" keyboardType="phone-pad" value={profile.phone} onChangeText={phone=>change({...profile,phone})}/>
+    {phoneHint ? <><Body>Nomor WhatsApp undangan · •••• {phoneHint}</Body><Button secondary label="Ubah nomor WhatsApp" onPress={()=>editPhone?.()}/></> : <Field label="Nomor WhatsApp" keyboardType="phone-pad" value={profile.phone} onChangeText={phone=>change({...profile,phone})}/>}
     <Field label="Alamat rumah" value={profile.address} onChangeText={address=>change({...profile,address})}/>
   </>;
 }
@@ -35,11 +35,11 @@ export function FaceField({face,change}:{face:Face;change:(face:Face)=>void}){
   </View>;
 }
 
-export async function stageJoin(code:string,email:string,profile:Profile,face:Face):Promise<string>{
+export async function stageJoin(code:string,email:string,profile:Profile,face:Face,useInvitedPhone=false):Promise<string>{
   if(!face)throw new Error('Rekam wajah atau pilih Daftar tanpa rekam wajah.');
   const raw=profile.phone.trim();
   const phone=raw.replace(/\D/g,'').replace(/^0/,'62');
-  if(!/^\+?[0-9\s().-]+$/.test(raw)||!(/^[1-9][0-9]{7,14}$/.test(phone)))
+  if(!useInvitedPhone && (!/^\+?[0-9\s().-]+$/.test(raw)||!(/^[1-9][0-9]{7,14}$/.test(phone))))
     throw new Error('Masukkan nomor WhatsApp dengan kode negara atau awalan 08.');
   if(!profile.name.trim()||profile.name.trim().length>120||!profile.address.trim()||profile.address.trim().length>300)
     throw new Error('Isi nama warga (maksimal 120 karakter) dan alamat rumah (maksimal 300 karakter).');
@@ -49,7 +49,7 @@ export async function stageJoin(code:string,email:string,profile:Profile,face:Fa
   const encoder=new TextEncoder();
   const chunks:Uint8Array[]=[];
   const add=(value:string)=>chunks.push(encoder.encode(value));
-  for(const [key,value] of Object.entries({...profile,phone,code,email,...(face==='later'?{}:{consent:'v1'})}))
+  for(const [key,value] of Object.entries({...profile,phone:useInvitedPhone?'':phone,useInvitedPhone:String(useInvitedPhone),code,email,...(face==='later'?{}:{consent:'v1'})}))
     add('--'+boundary+'\r\nContent-Disposition: form-data; name="'+key+'"\r\n\r\n'+value+'\r\n');
   if(face!=='later'){
     add('--'+boundary+'\r\nContent-Disposition: form-data; name="photo"; filename="kamera.jpg"\r\nContent-Type: image/jpeg\r\n\r\n');

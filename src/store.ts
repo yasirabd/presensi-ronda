@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Session } from '@supabase/supabase-js';
 import { db } from './client';
 
-type Room = { id: string; name: string; role: string };
+type Room = { id: string; name: string; role: string; zone:string };
 type State = {
   ready: boolean; session: Session | null; recovery: boolean;
   rooms: Room[]; current: string; loading: boolean; error: string;
@@ -24,12 +24,12 @@ export const useWorkspace = create<State>((set, get) => ({
     if (!user) return;
     const sequence = ++request;
     set({ loading: true, error: '' });
-    const { data, error } = await db.from('memberships').select('rt_id,role,room:communities!inner(name)').eq('user_id', user);
+    const { data, error } = await db.from('memberships').select('rt_id,role,room:communities!inner(name,zone)').eq('user_id', user);
     if (request !== sequence || get().session?.user.id !== user) return;
     if (error) { set({ loading: false, error: 'Ruang RT belum dapat dimuat. Periksa koneksi lalu coba lagi.' }); return; }
     const rooms = (data || []).map(row => {
       const room = Array.isArray(row.room) ? row.room[0] : row.room;
-      return { id: String(row.rt_id), name: room.name as string, role: String(row.role) };
+      return { id: String(row.rt_id), name: room.name as string, zone:room.zone || 'Asia/Jakarta', role: String(row.role) };
     }).sort((a,b) => a.name.localeCompare(b.name,'id'));
     const current = rooms.find(room => room.id === preferred) ?? rooms.find(room => room.id === get().current) ?? rooms[0];
     set({ rooms, current: current?.id || '', loading: false });

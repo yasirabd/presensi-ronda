@@ -6,13 +6,18 @@ import {Body,Button,Card,Field,Title} from './ui';
 import {checked,Choices,LoadState,useRead,useWork,type Member} from './manager-common';
 import {RegionEditor,type Region} from './RegionEditor';
 
+import {zoneAt, zoneLabel} from './local-time';
+import {useWorkspace} from './store';
+
 type Point={latitude:number;longitude:number;radius_m:number};
 type Community={privacy_contact:string|null;zone:string;region:Region|null};
 type PrivacyRequest={id:string;kind:string;details:string;resolution:string|null;user_id:string;created_at:string};
 type Props={rt:string;name:string;owner:boolean;members:Member[];changed:()=>void};
 
-function PostEditor({rt,name,initial}:{rt:string;name:string;initial:Point|null}){
+function PostEditor({rt,name,initial,zone}:{rt:string;name:string;initial:Point|null;zone:string}){
   const [point,setPoint]=useState(initial);
+  const [detected,setDetected]=useState<string|null>(zone);
+  const [fallback,setFallback]=useState(zone);
   const [radius,setRadius]=useState(String(initial?.radius_m??75));
   const [accuracy,setAccuracy]=useState<number|null>(null);
   const work=useWork();
@@ -23,6 +28,8 @@ function PostEditor({rt,name,initial}:{rt:string;name:string;initial:Point|null}
     if(coords.accuracy===null || !Number.isFinite(coords.accuracy)||coords.accuracy<0||coords.accuracy>50){
       throw new Error('Akurasi lokasi belum mencukupi. Pindah ke tempat terbuka dekat pos, lalu coba lagi.');
     }
+    const detectedZone=await zoneAt(coords.latitude,coords.longitude);
+    setDetected(detectedZone);
     setPoint({latitude:coords.latitude,longitude:coords.longitude,radius_m:Number(radius)});
     setAccuracy(Math.ceil(coords.accuracy));
   }
@@ -31,27 +38,28 @@ function PostEditor({rt,name,initial}:{rt:string;name:string;initial:Point|null}
     <Button label="Gunakan lokasi sekarang" disabled={work.busy} onPress={()=>work.run(capture,'Periksa titik yang terbaca, lalu simpan lokasi pos.')}/>
     {point?<>
       <Body>{point.latitude.toFixed(5)}, {point.longitude.toFixed(5)}{accuracy!==null?' · Akurasi ±'+accuracy+' m':''}</Body>
+      {detected ? <Body>Waktu pos · {zoneLabel(detected)}</Body> : <><Body>Zona belum dikenali di titik ini. Pilih waktu pos.</Body><Choices items={['WIB','WITA','WIT']} value={zoneLabel(fallback)} select={v=>setFallback(v==='WIB'?'Asia/Jakarta':v==='WITA'?'Asia/Makassar':'Asia/Jayapura')}/></>}
       <Field label="Radius presensi (10–500 meter)" keyboardType="numeric" value={radius} onChangeText={setRadius}/>
       <Button label="Simpan lokasi pos" disabled={work.busy} onPress={()=>work.run(async()=>{
         const meters=Number(radius);
         if(!Number.isInteger(meters)||meters<10||meters>500)throw new Error('Masukkan radius 10 sampai 500 meter.');
-        checked(await db.from('post_locations').upsert({rt_id:rt,post:name,...point,radius_m:meters}));
+        checked(await db.rpc('save_ronda_post',{target:rt,lat:point.latitude,lon:point.longitude,meters,detected_zone:detected||fallback}));
+        await useWorkspace.getState().refresh(rt);
       },'Lokasi pos tersimpan.')}/>
     </>:<Body>Lokasi pos belum diatur.</Body>}
     {work.message&&<Body>{work.message}</Body>}
   </>;
 }
-function PostLocation({rt,name}:Pick<Props,'rt'|'name'>){
+function PostLocation({rt,name,zone}:Pick<Props,'rt'|'name'>&{zone:string}){
   const load=useCallback(async()=>({point:checked(await db.from('post_locations').select('latitude,longitude,radius_m')
     .eq('rt_id',rt).eq('post',name).maybeSingle()) as Point|null}),[rt,name]);
   const state=useRead(load,0);
   return <Card><Title>Lokasi pos ronda</Title>
-    {state.data?<PostEditor rt={rt} name={name} initial={state.data.point}/>:<LoadState {...state}/>}
+    {state.data?<PostEditor zone={zone} rt={rt} name={name} initial={state.data.point}/>:<LoadState {...state}/>}
   </Card>;
 }
 
 function CommunityEditor({rt,community}:{rt:string;community:Community}){
-  const [zone,setZone]=useState(community.zone||'Asia/Jakarta');
   const [contact,setContact]=useState(community.privacy_contact||'');
   const work=useWork();
   return <>
@@ -60,11 +68,10 @@ function CommunityEditor({rt,community}:{rt:string;community:Community}){
         checked(await db.rpc('save_rt_region',{target:rt,details:region}));
       }}/>
     </Card>
-    <Card><Title>Kontak privasi dan zona waktu</Title>
-      <Body>Zona waktu RT</Body><Choices items={['Asia/Jakarta','Asia/Makassar','Asia/Jayapura']} value={zone} select={setZone}/>
+    <Card><Title>Kontak privasi</Title>
       <Field label="Kontak privasi RT" value={contact} onChangeText={setContact}/>
       <Button label="Simpan kontak" disabled={work.busy||!contact.trim()||contact.trim().length>200} onPress={()=>work.run(async()=>{
-        checked(await db.from('communities').update({privacy_contact:contact.trim(),zone}).eq('id',rt));
+        checked(await db.from('communities').update({privacy_contact:contact.trim()}).eq('id',rt));
       },'Perubahan tersimpan.')}/>
       {work.message&&<Body>{work.message}</Body>}
     </Card>
@@ -143,7 +150,8 @@ function Requests({rt,members}:Pick<Props,'rt'|'members'>){
 export function ManagerSettings({rt,name,owner,members,changed}:Props) {
   const load=useCallback(async()=>checked(await db.from('communities').select('privacy_contact,zone,region').eq('id',rt).single()) as Community,[rt]);
   const community=useRead(load,0);
-  return <><PostLocation rt={rt} name={name}/>
+  const zone=useWorkspace(s=>s.rooms.find(r=>r.id===rt)?.zone)||'Asia/Jakarta';
+  return <><PostLocation rt={rt} name={name} zone={zone}/>
     {community.data?<CommunityEditor rt={rt} community={community.data}/>:<LoadState {...community}/>}
     <Requests rt={rt} members={members}/>
     {owner&&<Roles rt={rt} members={members} changed={changed}/>}

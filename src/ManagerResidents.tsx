@@ -1,6 +1,7 @@
+import {displayTime} from './local-time';
 import { fonts, type } from './theme/typography';
 import { useOwl } from './ui';
-import {useCallback,useState} from 'react';
+import {useCallback,useState,type ReactNode} from 'react';
 import {Ionicons} from '@expo/vector-icons';
 import {Linking,Platform,Pressable,Share,Text,View,useWindowDimensions} from 'react-native';
 import {db,publicUrl} from './client';
@@ -9,7 +10,7 @@ import {checked,LoadState,useRead,useWork,type Member} from './manager-common';
 
 type Invite={email:string|null;invited_name:string|null;whatsapp:string|null;token:string;expires_at:string};
 type Pending={token:string;full_name:string;whatsapp:string;home_address:string;has_face:boolean};
-type Props={rt:string;name:string;members:Member[];revision:number;changed:()=>void; startInvite?:boolean};
+type Props={zone:string;rt:string;name:string;members:Member[];revision:number;changed:()=>void; startInvite?:boolean};
 const inviteColumns='email,invited_name,whatsapp,token,expires_at';
 function recipient(invite:Invite){return invite.invited_name||invite.email||'Warga'}
 function phoneNumber(input:string){
@@ -19,7 +20,7 @@ function phoneNumber(input:string){
   return digits;
 }
 
-function Invitations({rt,name,revision,changed,startInvite}:Omit<Props,'members'>) {
+function Invitations({zone,rt,name,revision,changed,startInvite,search}:Omit<Props,'members'>&{search:ReactNode}) {
   const theme = useOwl();
   const load=useCallback(async()=>{
     const [invites,pending]=await Promise.all([
@@ -57,7 +58,8 @@ function Invitations({rt,name,revision,changed,startInvite}:Omit<Props,'members'
   }
   const active=state.data?.invites.filter(i=>!state.data?.pending.some(p=>p.token===i.token))??[];
   return <Card>
-    <Title>Undangan warga</Title>
+    <Title>Warga</Title>
+    {search}
     <Button label={form?'Tutup formulir':'Undang warga'} onPress={()=>setForm(!form)}/>
     {form&&<>
       <Field label="Nama warga" value={fullName} onChangeText={setFullName}/>
@@ -91,11 +93,11 @@ function Invitations({rt,name,revision,changed,startInvite}:Omit<Props,'members'
         },request.full_name+' sudah bergabung.')}/>
         {revoke(request.token)}
       </View>)}
-      <Button secondary label={'Undangan aktif ('+active.length+')'} onPress={()=>setActiveList(!activeList)}/>
-      {activeList&&(!active.length?<Body>Belum ada undangan aktif.</Body>:active.map(i=><View key={i.token} style={{gap:6}}>
-        <Body>{recipient(i)} · Berlaku sampai {new Date(i.expires_at).toLocaleString('id-ID')}</Body>
+      {active.length>0 && <Button secondary label={'Undangan aktif ('+active.length+')'} onPress={()=>setActiveList(!activeList)}/>}
+      {activeList&&active.length>0&&active.map(i=><View key={i.token} style={{gap:6}}>
+        <Body>{recipient(i)} · Berlaku sampai {displayTime(i.expires_at,zone)}</Body>
         <Button secondary label="Lihat tautan" onPress={()=>setSelected(i)}/>{revoke(i.token)}
-      </View>))}
+      </View>)}
     </>}
   </Card>;
 }
@@ -137,8 +139,8 @@ export function Residents(props:Props) {
   const search=query.trim().toLocaleLowerCase('id');
   const rows=members.filter(m=>[m.resident_name,m.email,m.home_address].some(s=>s?.toLocaleLowerCase('id').includes(search)))
     .sort((a,b)=>(a.resident_name||a.email).localeCompare(b.resident_name||b.email,'id'));
-  return <><Invitations {...props}/><Card><Title>Daftar warga</Title>
-    <Field label="Cari nama, alamat, atau email" value={query} onChangeText={value=>{setQuery(value);setEditing('');}}/>
+  return <><Invitations {...props} search={<Field label="Cari nama, alamat, atau email" value={query}
+    onChangeText={value=>{setQuery(value);setEditing('');}}/>}/><Card><Title>Daftar warga</Title>
     {statuses.error&&<LoadState {...statuses}/>}
     {!rows.length&&<Body>{search?'Warga tidak ditemukan.':'Belum ada warga.'}</Body>}
     {!rows.length && !!search && <Button quiet label="Hapus pencarian" onPress={()=>setQuery('')}/>}
