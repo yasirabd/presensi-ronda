@@ -1,6 +1,6 @@
 import {useCallback,useState} from 'react';
 import {View} from 'react-native';
-import * as Location from 'expo-location';
+import {currentLocation} from './current-location';
 import {db} from './client';
 import {Body,Button,Card,Field,Title} from './ui';
 import {checked,Choices,LoadState,useRead,useWork,type Member} from './manager-common';
@@ -22,9 +22,7 @@ function PostEditor({rt,name,initial,zone}:{rt:string;name:string;initial:Point|
   const [accuracy,setAccuracy]=useState<number|null>(null);
   const work=useWork();
   async function capture(){
-    const {granted}=await Location.requestForegroundPermissionsAsync();
-    if(!granted)throw new Error('Izinkan akses lokasi saat berada di pos ronda.');
-    const {coords}=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High});
+    const {coords}=await currentLocation();
     if(coords.accuracy===null || !Number.isFinite(coords.accuracy)||coords.accuracy<0||coords.accuracy>50){
       throw new Error('Akurasi lokasi belum mencukupi. Pindah ke tempat terbuka dekat pos, lalu coba lagi.');
     }

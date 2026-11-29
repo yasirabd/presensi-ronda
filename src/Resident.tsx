@@ -3,7 +3,7 @@ import {LocalClock} from './LocalClock';
 import {SectionMenu} from './SectionMenu';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
-import * as Location from 'expo-location';
+import {currentLocation} from './current-location';
 import { apiUrl, db } from './client';
 import Capture, { jpegBytes } from './Capture';
 import { statusPresensi, checked, Choices, LoadState, useRead, useWork } from './manager-common';
@@ -46,14 +46,7 @@ function Attendance({ rt, userId, zone, status, history }: Props & { history:()=
 
   async function checkLocation() {
     setMessage('');
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (!permission.granted) throw new Error('Izinkan akses lokasi di pengaturan perangkat, lalu coba lagi.');
-    const position = await new Promise<Location.LocationObject>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Lokasi belum terbaca. Coba lagi di tempat terbuka.')), 15000);
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High })
-        .then(resolve, () => reject(new Error('Lokasi gagal dibaca. Periksa layanan lokasi dan coba lagi.')))
-        .finally(() => clearTimeout(timer));
-    });
+    const position=await currentLocation();
     if (position.coords.accuracy == null) throw new Error('Akurasi lokasi belum tersedia. Coba lagi di tempat terbuka.');
     const result = checked(await db.rpc('start_attendance', {
       target: rt, lat: position.coords.latitude, lon: position.coords.longitude,
