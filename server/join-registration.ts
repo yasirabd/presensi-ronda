@@ -66,12 +66,12 @@ export async function POST(request:Request){
     const form=await new Response(new Uint8Array(bytes),{headers:{'Content-Type':contentType}}).formData();
     const code=String(form.get('code')??'').toLowerCase();
     const name=String(form.get('name')??'').trim();
-    const phone=String(form.get('phone')??'');
+    const phone=form.get('useInvitedPhone')==='true'?null:String(form.get('phone')??'');
     const address=String(form.get('address')??'').trim();
     const email=String(form.get('email')??'').trim().toLowerCase();
     const photo=form.get('photo');
     if(!uuid.test(code))return unavailable();
-    if(!name||name.length>120||!/^[1-9][0-9]{7,14}$/.test(phone)||!address||address.length>300
+    if(!name||name.length>120||(phone!==null&&!/^[1-9][0-9]{7,14}$/.test(phone))||!address||address.length>300
        ||email.length>254||!/^\S+@\S+\.\S+$/.test(email))
       return failure('Periksa kembali nama, nomor WhatsApp, alamat rumah, dan email.',400);
     if(photo!==null&&(typeof photo==='string'||photo.type!=='image/jpeg'||photo.size===0||

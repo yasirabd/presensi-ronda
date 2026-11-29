@@ -1,3 +1,5 @@
+import {displayTime,localDay,useClock} from './local-time';
+import {LocalClock} from './LocalClock';
 import {SectionMenu} from './SectionMenu';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
@@ -10,12 +12,8 @@ import { Body, Button, Card, Field, Title } from './ui';
 type Props = { rt: string; userId: string };
 type Profile = { resident_name: string | null; home_address: string | null };
 type Proof = { session: string; shift: string };
-type HistoryRow = { id: string; starts_at: string; post: string; status: string };
+type HistoryRow = { id: string; recorded_at:string|null; starts_at: string; post: string; status: string };
 type PrivacyRequest = { id: string; created_at: string; kind: string; details: string; resolution: string | null };
-
-function displayTime(value: string, zone: string) {
-  return new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone });
-}
 
 async function submitFace({ rt, userId }: Props, jpeg: string, proof?: Proof) {
   const { data: { session } } = await db.auth.getSession();
@@ -35,12 +33,16 @@ async function submitFace({ rt, userId }: Props, jpeg: string, proof?: Proof) {
   return result.time as string;
 }
 
-function Attendance({ rt, userId, zone, status }: Props & { zone: string; status: string }) {
+function Attendance({ rt, userId, zone, status, history }: Props & { history:()=>void; zone: string; status: string }) {
   const [proof, setProof] = useState<Proof | null>(null);
   const [message, setMessage] = useState('');
-  const [recordedDay, setRecordedDay] = useState('');
+  const day=localDay(useClock(),zone);
+  const [revision,refresh]=useState(0);
+  const receipt=useRead(useCallback(async()=>{
+    return checked(await db.rpc('my_attendance_today',{target:rt})) as {row:HistoryRow|null};
+  },[rt,zone,day]),revision);
   const work = useWork();
-  const day = (date: Date) => date.toLocaleDateString('id-ID', { timeZone: zone });
+
 
   async function checkLocation() {
     setMessage('');
@@ -63,7 +65,7 @@ function Attendance({ rt, userId, zone, status }: Props & { zone: string; status
         setMessage('Lokasi sesuai. Lanjutkan dengan kamera depan.');
         break;
       case 'already_recorded':
-        setRecordedDay(day(new Date()));
+        refresh(n=>n+1);
         setMessage('Presensi hari ini sudah tercatat.');
         break;
       case 'outside': setMessage('Dekati pos ronda, lalu coba lagi.'); break;
@@ -74,18 +76,23 @@ function Attendance({ rt, userId, zone, status }: Props & { zone: string; status
 
   return <Card>
     <Title>Presensi ronda</Title>
-    <Body>{status === 'ready' ? 'Datang ke pos ronda, lalu izinkan pemeriksaan lokasi dan wajah Anda.' :
+    <LocalClock rtZone={zone}/>
+    {!receipt.data ? <LoadState {...receipt}/> : receipt.data.row ? <>
+      <Title>{receipt.data.row.status==='Tidak hadir'?'Tercatat tidak hadir':'Sudah hadir'}</Title>
+      <Body>{displayTime(receipt.data.row.recorded_at||receipt.data.row.starts_at,zone)} · {receipt.data.row.post}</Body>
+      <Button secondary label="Lihat riwayat" onPress={history}/>
+    </> : <><Body>{status === 'ready' ? 'Datang ke pos ronda, lalu izinkan pemeriksaan lokasi dan wajah Anda.' :
       'Lengkapi pendaftaran wajah untuk presensi mandiri, atau minta pengurus mencatat presensi manual.'}</Body>
     {message ? <Body>{message}</Body> : null}
     {work.message ? <Body>{work.message}</Body> : null}
     {proof ? <Capture onCancel={() => { setProof(null); setMessage('Silakan periksa kembali lokasi Anda.'); }}
       onCapture={async jpeg => {
         const time = await submitFace({ rt, userId }, jpeg, proof);
-        setRecordedDay(day(new Date(time))); setProof(null);
+        refresh(n=>n+1); setProof(null);
         setMessage('Hadir · ' + displayTime(time, zone));
-      }} /> : status === 'ready' && recordedDay !== day(new Date()) &&
+      }} /> : status === 'ready' &&
         <Button label={work.busy ? 'Memeriksa lokasi…' : 'Presensi sekarang'}
-          disabled={work.busy} onPress={() => work.run(checkLocation)} />}
+          disabled={work.busy} onPress={() => work.run(checkLocation)} />}</>}
   </Card>;
 }
 
@@ -140,7 +147,7 @@ function History({ rt, zone }: { rt: string; zone: string }) {
   const read = useRead(useCallback(async () => checked(await db.rpc('my_schedule', { target: rt })) as HistoryRow[], [rt]), 0);
   return <Card><Title>Riwayat presensi saya</Title>
     {!read.data ? <LoadState {...read} /> : read.data.length === 0 ? <Body>Belum ada riwayat presensi.</Body> :
-      read.data.map(row => <View key={row.id}><Body>{row.post} · {statusPresensi(row.status)}</Body><Body>{displayTime(row.starts_at, zone)}</Body></View>)}
+      read.data.map(row => <View key={row.id}><Body>{row.post} · {statusPresensi(row.status)}</Body><Body>{displayTime(row.recorded_at||row.starts_at, zone)}</Body></View>)}
   </Card>;
 }
 
@@ -187,7 +194,7 @@ function ResidentSpace({ rt, userId, page, openProfile, section, setSection }: S
   const { zone, privacy_contact } = read.data.community;
   return <View style={{ gap: 16 }}>
     {!page && <SectionMenu items={['Presensi', 'Riwayat']} value={section} select={setSection} />}
-    {!page && section === 'Presensi' ? <><Attendance rt={rt} userId={userId} status={face} zone={zone} />
+    {!page && section === 'Presensi' ? <><Attendance history={()=>setSection('Riwayat')} rt={rt} userId={userId} status={face} zone={zone} />
         {face!=='ready' && <Button label="Lengkapi pendaftaran wajah" onPress={openProfile}/>}</> :
       !page && section === 'Riwayat' ? <History rt={rt} zone={zone} /> :
       page === 'Privasi' ? <Privacy rt={rt} userId={userId} contact={privacy_contact || ''} zone={zone} /> : <>

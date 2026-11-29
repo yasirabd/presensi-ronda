@@ -177,6 +177,10 @@ const freshInvite=await newInvite('628123456780');
 const revokedInvite=await newInvite('628123456781');
 const expiredInvite=await newInvite('628123456782');
 const withoutFaceInvite=await newInvite('628123456783');
+const intro=(await db.query('select public.invitation_intro($1) data',[withoutFaceInvite])).rows[0].data;
+assert.equal(intro.name,'Warga baru');
+assert.equal(intro.ending,'6783');
+assert.ok(intro.room && !JSON.stringify(intro).includes('628123456783'));
 const draftOperation=async(action,invite,fields={})=>{
  const payload=JSON.stringify({action,invite,expires:Math.floor(Date.now()/1000)+60,...fields});
  const signature=createHmac('sha256',Buffer.from(secret,'hex')).update(payload).digest('hex');
@@ -203,7 +207,7 @@ assert.equal((await draftOperation('prepare',withoutFaceInvite,{ip:'source-globa
 const revokedDraft=crypto.randomUUID(), expiredDraft=crypto.randomUUID(), noFaceDraft=crypto.randomUUID();
 await draftOperation('store',revokedInvite,{...draftFields,draft:revokedDraft});
 await draftOperation('store',expiredInvite,{...draftFields,draft:expiredDraft});
-await draftOperation('store',withoutFaceInvite,{...draftFields,email:'lain@example.org',draft:noFaceDraft});
+await draftOperation('store',withoutFaceInvite,{...draftFields,phone:null,email:'lain@example.org',draft:noFaceDraft});
 await db.exec('reset role; set role authenticated');
 await login(newResident,'baru@example.org','aal1');
 const confirmedDraft={user:newResident,draft:freshDraft};
@@ -246,4 +250,23 @@ assert.deepEqual((await db.query('select id from ronda_private.join_drafts')).ro
 await db.exec('select ronda_private.clean_join_drafts()');
 assert.equal((await db.query('select count(*)::int n from ronda_private.join_drafts')).rows[0].n,0);
 console.log('Preconfirmation drafts, consent template promotion, retry, rates, tenant scope, expiry and camera fallback passed.');
+await db.exec('reset role; set role authenticated');
+await login(a,'a@example.org','aal1');
+for(const [lat,lon,zone] of [[-6.2,106.82,'Asia/Jakarta'],[-0.03,109.34,'Asia/Jakarta'],[-8.65,115.22,'Asia/Makassar'],[-2.53,140.72,'Asia/Jayapura'],[40,-74,null]]){
+  assert.equal((await db.query('select public.ronda_zone_at($1,$2) z',[lat,lon])).rows[0].z,zone);
+}
+await db.query("select public.save_ronda_post($1,-2.53,140.72,75,'Asia/Jakarta')",[rt]);
+assert.equal((await db.query('select zone from public.communities where id=$1',[rt])).rows[0].zone,'Asia/Jayapura');
+const manualSQL="select public.mark_walk_in_present($1,$2,'Diperiksa di pos',(now() at time zone 'Asia/Jayapura')::date) receipt";
+assert.equal((await db.query(manualSQL,[rt,wrongEmail])).rows[0].receipt.existing,false);
+assert.equal((await db.query(manualSQL,[rt,wrongEmail])).rows[0].receipt.existing,true);
+assert.equal((await db.query('select whatsapp from public.memberships where rt_id=$1 and user_id=$2',[rt,wrongEmail])).rows[0].whatsapp,'628123456783');
+await login(wrongEmail,'lain@example.org','aal1');
+await assert.rejects(db.query(manualSQL,[rt,newResident]),/Akses ditolak/);
+const personalHistory=(await db.query('select public.my_schedule($1) rows',[rt])).rows[0].rows;
+assert.equal(personalHistory[0].status,'Hadir manual');
+const receipt=(await db.query('select public.my_attendance_today($1) data',[rt])).rows[0].data;
+assert.equal(receipt.row.id,personalHistory[0].id);
+assert.equal((await db.query('select public.my_attendance_today($1) data',[otherRt])).rows[0].data.row,null);
+console.log('Geographic zones, atomic post save, masked invite, manual attendance, retry, and receipt passed.');
 await db.close();

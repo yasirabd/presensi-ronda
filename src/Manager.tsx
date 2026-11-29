@@ -1,8 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { Image, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
+import {LocalClock} from './LocalClock';
+import {localDay,periodBounds,useClock} from './local-time';
 import { db } from './client';
 import { checked, useRead, LoadState, type Member } from './manager-common';
 import { Residents } from './ManagerResidents';
@@ -17,9 +19,9 @@ const tabs = [
   {label:'Rekap', icon:'calendar-outline'},
 ] as const;
 export type ManagerSection = typeof tabs[number]['label'];
-type Props = {section:ManagerSection;setSection:(section:ManagerSection)=>void;rt:string; userId:string; name:string; owner:boolean; settingsOpen:boolean;settingsReturnLabel:string;settings:(open:boolean)=>void;header:ReactNode};
+type Props = {zone:string;section:ManagerSection;setSection:(section:ManagerSection)=>void;rt:string; userId:string; name:string; owner:boolean; settingsOpen:boolean;settingsReturnLabel:string;settings:(open:boolean)=>void;header:ReactNode};
 
-export default function Manager({section,setSection,rt, userId, name, owner, header,settingsOpen,settingsReturnLabel,settings}:Props) {
+export default function Manager({zone,section,setSection,rt, userId, name, owner, header,settingsOpen,settingsReturnLabel,settings}:Props) {
   const c = useOwl();
   const safe = useSafeAreaInsets();
   const {width, fontScale} = useWindowDimensions();
@@ -75,13 +77,13 @@ export default function Manager({section,setSection,rt, userId, name, owner, hea
       <View style={{width:'100%',maxWidth:1060,alignSelf:'center',gap:desktop?20:14}}>
         {header}
         {settingsOpen && <Button quiet icon="arrow-back-outline" label={'Kembali ke '+settingsReturnLabel} onPress={()=>settings(false)}/>}
-    {!settingsOpen && section==='Beranda' ? <Overview rt={rt} name={name} count={members.data?.filter(member=>member.role==='resident').length}
+    {!settingsOpen && section==='Beranda' ? <Overview zone={zone} rt={rt} name={name} count={members.data?.filter(member=>member.role==='resident').length}
       invite={() => navigate('Warga',true)} report={() => navigate('Rekap')}
       residents={() => navigate('Warga')} settings={() => settings(true)} desktop={desktop}
       firstName={members.data?.find(member=>member.user_id===userId)?.resident_name?.trim().split(/\s+/)[0]}/> :
-      !settingsOpen && section==='Rekap' ? <ManagerReport rt={rt}/> :
+      !settingsOpen && section==='Rekap' ? <ManagerReport rt={rt} zone={zone} post={name} members={members.data||[]} /> :
       !members.data ? <LoadState {...members}/> :
-      !settingsOpen && section==='Warga' ? <Residents rt={rt} name={name} members={members.data} revision={revision}
+      !settingsOpen && section==='Warga' ? <Residents zone={zone} rt={rt} name={name} members={members.data} revision={revision}
         changed={changed} startInvite={startInvite}/> :
       <ManagerSettings rt={rt} name={name} owner={owner && members.data.some(m=>m.user_id===userId&&m.role==='owner')}
         members={members.data} changed={changed}/>}
@@ -91,36 +93,20 @@ export default function Manager({section,setSection,rt, userId, name, owner, hea
   </View>;
 }
 
-const localDate = new Intl.DateTimeFormat('id-ID', {
-  timeZone:'Asia/Jakarta', weekday:'long', day:'numeric', month:'long', year:'numeric',
-});
-const dateKey = new Intl.DateTimeFormat('sv-SE', {
-  timeZone:'Asia/Jakarta', year:'numeric', month:'2-digit', day:'2-digit',
-});
-const localHour = new Intl.DateTimeFormat('en-GB', {
-  timeZone:'Asia/Jakarta', hour:'2-digit', hourCycle:'h23',
-});
-
-function Overview({rt,name,count,invite,report,residents,settings,desktop,firstName}:{
-  rt:string; name:string; count?:number; invite:()=>void; report:()=>void; residents:()=>void; settings:()=>void;
+function Overview({zone,rt,name,count,invite,report,residents,settings,desktop,firstName}:{
+  zone:string; rt:string; name:string; count?:number; invite:()=>void; report:()=>void; residents:()=>void; settings:()=>void;
   desktop:boolean; firstName?:string;
 }) {
   const c = useOwl();
-  const [now,setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(timer);
-  },[]);
-  const day = dateKey.format(now);
-  const hour = Number(localHour.format(now));
+  const now=useClock();
+  const day=localDay(now,zone);
+  const hour=Number(now.toLocaleTimeString('en-GB',{timeZone:zone,hour:'2-digit',hourCycle:'h23'}));
   const greeting = hour < 4 || hour >= 18 ? 'Selamat malam'
     : hour < 11 ? 'Selamat pagi' : hour < 15 ? 'Selamat siang' : 'Selamat sore';
   const load = useCallback(async () => {
-    const start = Date.parse(day+'T00:00:00+07:00');
-    const rows = checked(await db.rpc('attendance_report',{target:rt,
-      period_start:new Date(start).toISOString(),period_end:new Date(start+86_400_000).toISOString()})) as {status:string}[];
+    const rows = checked(await db.rpc('attendance_report',{target:rt,...periodBounds(day,false,zone)})) as {status:string}[];
     return rows.filter(row=>row.status.startsWith('Hadir')).length;
-  },[rt,day]);
+  },[rt,day,zone]);
   const attendance = useRead(load,0);
   const loadPost = useCallback(async () => Boolean(checked(await db.from('post_locations')
     .select('latitude').eq('rt_id',rt).eq('post',name).maybeSingle())),[rt,name]);
@@ -143,7 +129,7 @@ function Overview({rt,name,count,invite,report,residents,settings,desktop,firstN
         <Rect width="100%" height="100%" fill="url(#manager-hero-shade)"/>
       </Svg>
       <View style={{gap:7,padding:desktop?28:18}}>
-        <Text style={[type.label,{color:'#fff1c9'}]}>{localDate.format(now)}</Text>
+        <Text style={[type.label,{color:'#fff1c9'}]}>{now.toLocaleDateString('id-ID',{timeZone:zone,weekday:'long',day:'numeric',month:'long',year:'numeric'})}</Text>
         <Text accessibilityRole="header" style={[type.title,{
           color:'white',fontSize:desktop?38:27,lineHeight:desktop?44:33,
         }]}>{greeting}{firstName ? ', '+firstName : ''}.</Text>
@@ -158,6 +144,7 @@ function Overview({rt,name,count,invite,report,residents,settings,desktop,firstN
             <Text style={[type.title,{color:c.text,fontSize:34,lineHeight:40}]}>{attendance.data}</Text>
             <Body>kehadiran tercatat</Body>
           </View>}
+          <LocalClock rtZone={zone}/>
           {count !== undefined && <Body>{count} warga terdaftar di RT ini</Body>}
           <Button quiet label="Buka rekap presensi" icon="arrow-forward-outline" onPress={report}/>
         </Card>

@@ -21,13 +21,14 @@ export default function RondaApp({path}: {path: string}) {
   const {height} = useWindowDimensions();
   const [options, setOptions] = useState(false);
   const [page,setPage]=useState<"Profil saya"|"Privasi"|"Pengaturan RT"|null>(null);
-  const [managerTab,setManagerTab]=useState<ManagerSection>('Beranda');
-  const [residentTab,setResidentTab]=useState('Presensi');
-  const [personal, setPersonal] = useState(false);
+  const managerTab:ManagerSection=params.menu==='Rekap'||params.menu==='Warga'?params.menu:'Beranda';
+  const residentTab=params.pribadi==='Riwayat'?'Riwayat':'Presensi';
+  const personal=!!params.pribadi;
+  const setResidentTab=(tab:string)=>router.setParams({pribadi:tab,rt:w.current});
   const [notice, setNotice] = useState('');
   const user = w.session?.user.id;
-  useEffect(() => { if (user) void w.refresh(); }, [user, w.refresh]);
-  useEffect(() => { setPersonal(false); setManagerTab('Beranda'); setResidentTab('Presensi'); setPage(null); setOptions(false); setNotice(''); }, [w.current,user]);
+  useEffect(() => { if (user) void w.refresh(params.rt); }, [user, w.refresh]);
+  useEffect(() => { setPage(null); setOptions(false); setNotice(''); }, [w.current,user]);
   const invitation = !!params.undangan || params.wa === '1' || params.gabung === '1';
   const login = () => router.replace({ pathname:'/masuk', params });
   const register = () => router.replace({ pathname:'/daftar', params });
@@ -61,8 +62,7 @@ export default function RondaApp({path}: {path: string}) {
                 onPress={()=>{setOptions(false);router.push('/daftar');}}/>
             </Card>;
   function switchPersonal(next:boolean) {
-    setResidentTab('Presensi');
-    setPersonal(next);
+    router.setParams({menu:managerTab,pribadi:next?'Presensi':'',rt:w.current});
     openPage(null);
   }
   const header = <>
@@ -99,7 +99,7 @@ export default function RondaApp({path}: {path: string}) {
             <Card><Body>RT aktif</Body><Title>{room?.name || 'Belum memilih RT'}</Title>
               {w.rooms.filter(item=>item.id!==w.current).map(item=><Button key={item.id}
                 icon="swap-horizontal-outline" label={'Pindah ke '+item.name} secondary
-                onPress={()=>{setOptions(false);w.choose(item.id);}}/>)}
+                onPress={()=>{setOptions(false);router.setParams({rt:item.id,menu:'Beranda',pribadi:'',bulan:'',periode:''});w.choose(item.id);}}/>)}
 
             </Card>
             {room && <Card><Body>Akun saya</Body>
@@ -124,7 +124,7 @@ export default function RondaApp({path}: {path: string}) {
     </Screen>;
   }
   if (!w.error && room && user && manager && (!personal || page==='Pengaturan RT')) {
-    return <Manager section={managerTab} setSection={next=>{setPersonal(false);setManagerTab(next);}} key={room.id+user} rt={room.id} userId={user} name={room.name}
+    return <Manager section={managerTab} setSection={next=>router.setParams({menu:next,pribadi:'',rt:w.current})} zone={room.zone} key={room.id+user} rt={room.id} userId={user} name={room.name}
       settingsReturnLabel={personal ? (residentTab==='Presensi'?'Presensi saya':residentTab) : managerTab} settingsOpen={page==='Pengaturan RT'} settings={value=>openPage(value?'Pengaturan RT':null)}
       owner={room.role==='owner'} header={header}/>;
   }

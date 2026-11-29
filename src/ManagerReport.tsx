@@ -1,24 +1,22 @@
 import { useOwl } from './ui';
 import {useCallback,useState} from 'react';
 import {Platform,View} from 'react-native';
+import {router,useLocalSearchParams} from 'expo-router';
+import {localDay,zoneLabel,displayTime,periodBounds,useClock} from './local-time';
 import {db} from './client';
 import {Body,Button,Card,Field,Title} from './ui';
-import {statusPresensi,checked,Choices,LoadState,useRead,useWork} from './manager-common';
+import {statusPresensi,checked,Choices,type Member,LoadState,useRead,useWork} from './manager-common';
 
-type Row={id:string;post:string;starts_at:string;ends_at:string;resident_name:string|null;change_id:string|null;reason:string|null;status:string};
+type Row={id:string;recorded_at:string|null;post:string;starts_at:string;ends_at:string;resident_name:string|null;change_id:string|null;reason:string|null;status:string};
 const resident=(row:Row)=>row.resident_name||'Nama belum diisi';
-function monthKey(date:Date) {
-  return date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0');
-}
-
 function csvCell(value:string) {
   const safe=/^\s*[=+@-]|^[\t\r\n]/.test(value)?"'"+value:value;
   return '"'+safe.replace(/"/g,'""')+'"';
 }
 
-async function exportReport(rows:Row[],filename:string){
-  const lines=[['Warga','Pos','Mulai (UTC)','Selesai (UTC)','Status'],
-    ...rows.map(r=>[resident(r),r.post,new Date(r.starts_at).toISOString(),new Date(r.ends_at).toISOString(),statusPresensi(r.status)])];
+async function exportReport(rows:Row[],filename:string,zone:string){
+  const lines=[['Warga','Pos','Mulai ('+zoneLabel(zone)+')','Selesai ('+zoneLabel(zone)+')','Waktu tercatat ('+zoneLabel(zone)+')','Status'],
+    ...rows.map(r=>[resident(r),r.post,displayTime(r.starts_at,zone),displayTime(r.ends_at,zone),r.recorded_at?displayTime(r.recorded_at,zone):'',statusPresensi(r.status)])];
   const csv='\uFEFF'+lines.map(line=>line.map(csvCell).join(',')).join('\r\n');
   if(Platform.OS==='web'){
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
@@ -35,14 +33,14 @@ async function exportReport(rows:Row[],filename:string){
   finally {await fs.deleteAsync(uri,{idempotent:true})}
 }
 
-function RecordRow({rt,row,changed}:{rt:string;row:Row;changed:()=>void}) {
+function RecordRow({rt,row,changed,zone,initialOpen}:{initialOpen:boolean;zone:string;rt:string;row:Row;changed:()=>void}) {
   const theme = useOwl();
-  const [open,setOpen]=useState(false);
+  const [open,setOpen]=useState(initialOpen);
   const [status,setStatus]=useState(row.status==='Tidak hadir'?'Tidak hadir':'Hadir manual');
   const [reason,setReason]=useState('');
   const work=useWork();
   return <View style={{gap:8,paddingVertical:8,borderTopWidth:1,borderTopColor:theme.border}}>
-    <Title>{resident(row)}</Title><Body>{statusPresensi(row.status)} · {row.post} · {new Date(row.starts_at).toLocaleString('id-ID')}</Body>
+    <Title>{resident(row)}</Title><Body>{statusPresensi(row.status)} · {row.post} · {displayTime(row.recorded_at||row.starts_at,zone)}</Body>
     <Button secondary label={open?'Tutup catatan':'Lihat catatan'} onPress={()=>setOpen(!open)}/>
     {open&&<>
       {row.reason&&<Body>Alasan terakhir · {row.reason}</Body>}
@@ -59,47 +57,86 @@ function RecordRow({rt,row,changed}:{rt:string;row:Row;changed:()=>void}) {
   </View>;
 }
 
-function ReportPeriod({rt,month,search,today}:{rt:string;month:string;search:string;today:boolean}){
-  const [revision,setRevision]=useState(0);
-  const load=useCallback(async()=>{
-    const [year,m]=month.split('-').map(Number);
-    const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jakarta'}).format(new Date());
-    const start=new Date(today?date+'T00:00:00+07:00':month+'-01T00:00:00+07:00');
-    const end=today?new Date(start.getTime()+86400000):new Date(Date.UTC(year,m,1)-7*3600000);
-    return checked(await db.rpc('attendance_report',{target:rt,period_start:start.toISOString(),period_end:end.toISOString()})) as Row[];
-  },[rt,month,today]);
-  const state=useRead(load,revision,true);
+function ManualEntry({rt,day,zone,post,members,saved}:{rt:string;day:string;zone:string;post:string;members:Member[];saved:(existing:boolean,who:string,shift:string)=>void}){
+  const [open,setOpen]=useState(false);
+  const [selected,setSelected]=useState<Member|null>(null);
+  const [query,setQuery]=useState('');
+  const [reason,setReason]=useState('');
+  const work=useWork();
+  if(!open)return <Button icon="person-add-outline" label="Catat kehadiran warga" onPress={()=>setOpen(true)}/>;
+  const matches=members.filter(m=>(m.resident_name||m.email).toLowerCase().includes(query.toLowerCase()));
+  return <Card><Title>Catat kehadiran hari ini</Title>
+    <Body>{post} · {day} · {zoneLabel(zone)}</Body>
+    {selected ? <Button secondary label={'Ganti warga · '+(selected.resident_name||selected.email)} onPress={()=>setSelected(null)}/> : <>
+      <Field label="Cari warga yang hadir" value={query} onChangeText={setQuery}/>
+      {matches.slice(0,12).map(m=><Button secondary key={m.user_id} label={m.resident_name||m.email} onPress={()=>setSelected(m)}/>)}
+      {matches.length>12 && <Body>Ketik nama untuk mempersempit pilihan.</Body>}
+      {!matches.length && <Body>Warga tidak ditemukan.</Body>}
+    </>}
+    {selected && <><Field multiline label="Alasan pencatatan manual" value={reason} onChangeText={setReason}/>
+      <Button label="Simpan kehadiran" disabled={work.busy||!reason.trim()||reason.trim().length>500} onPress={()=>work.run(async()=>{
+        const result=checked(await db.rpc('mark_walk_in_present',{target:rt,member:selected.user_id,expected_day:day,explanation:reason.trim()}));
+        saved(result.existing,selected.resident_name||selected.email,result.shift);
+        setOpen(false);setSelected(null);setQuery('');setReason('');
+      })}/></>}
+    {!!work.message && <Body>{work.message}</Body>}
+    <Button quiet label="Batal" disabled={work.busy} onPress={()=>{setOpen(false);setSelected(null);setQuery('');setReason('')}}/>
+  </Card>;
+}
+
+function ReportPeriod({rt,date,monthly,search,zone,revision,clear,focus}:{focus:string;rt:string;date:string;monthly:boolean;search:string;zone:string;revision:number;clear:()=>void}){
+  const load=useCallback(async()=>checked(await db.rpc('attendance_report',{
+    target:rt,...periodBounds(date,monthly,zone)
+  })) as Row[],[rt,date,monthly,zone]);
+  const state=useRead(load,revision);
   const work=useWork();
   if(state.error||!state.data)return <LoadState {...state}/>;
   const visible=state.data.filter(r=>resident(r).toLocaleLowerCase('id').includes(search.trim().toLocaleLowerCase('id')));
-  if(!visible.length)return <Body>Belum ada presensi yang sesuai pada periode ini.</Body>;
+  if(!visible.length)return search.trim()?<><Body>Nama warga tidak ditemukan pada periode ini.</Body><Button quiet label="Hapus pencarian" onPress={clear}/></>:
+    <Body>{monthly?'Belum ada presensi bulan ini.':'Belum ada presensi hari ini.'}</Body>;
   return <>
-    <Button secondary label={Platform.OS==='web'?'Unduh rekap CSV':'Bagikan rekap CSV'} disabled={work.busy} onPress={()=>work.run(()=>exportReport(visible,'ronda-'+rt+'-'+month+'.csv'))}/>
-    {work.message&&<Body>{work.message}</Body>}
-    <Button secondary label="Muat ulang rekap" onPress={()=>setRevision(n=>n+1)}/>
-    {visible.map(row=><RecordRow key={row.id} rt={rt} row={row} changed={()=>setRevision(n=>n+1)}/>)}
+    <Button secondary label={Platform.OS==='web'?'Unduh rekap CSV':'Bagikan rekap CSV'} onPress={()=>work.run(()=>exportReport(visible,'ronda-'+rt+'-'+date+'.csv',zone))}/>
+    {!!work.message&&<Body>{work.message}</Body>}
+    <Button quiet label="Muat ulang rekap" onPress={state.reload}/>
+    {visible.map(row=><RecordRow initialOpen={row.id===focus} key={row.id} rt={rt} row={row} zone={zone} changed={state.reload}/>)}
   </>;
 }
 
-export function ManagerReport({rt}:{rt:string}){
-  const [period,setPeriod]=useState('Hari ini');
-  const [month,setMonth]=useState(()=>monthKey(new Date()));
+const months=Array.from({length:12},(_,i)=>new Date(Date.UTC(2024,i,1)).toLocaleDateString('id-ID',{month:'long',timeZone:'UTC'}));
+function MonthPicker({value,change}:{value:string;change:(month:string)=>void}){
+  const [open,setOpen]=useState(false);
+  const [year,setYear]=useState(Number(value.slice(0,4)));
+  const label=months[Number(value.slice(5))-1]+' '+value.slice(0,4);
+  return <><Button secondary label={label} icon="calendar-outline" onPress={()=>{setYear(Number(value.slice(0,4)));setOpen(!open)}}/>
+    {open && <><Body>Pilih bulan · {year}</Body>
+      <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>
+        <Button secondary label={'Tahun '+(year-1)} onPress={()=>setYear(year-1)}/>
+        <Button secondary label={'Tahun '+(year+1)} onPress={()=>setYear(year+1)}/>
+      </View>
+      <View style={{flexDirection:'row',gap:6,flexWrap:'wrap'}}>{months.map((name,index)=>{
+        const key=year+'-'+String(index+1).padStart(2,'0');
+        return <Button key={name} secondary={key!==value} selected={key===value} label={name} onPress={()=>{change(key);setOpen(false)}}/>;
+      })}</View></>}
+  </>;
+}
+export function ManagerReport({rt,zone,post,members}:{rt:string;zone:string;post:string;members:Member[]}){
+  const params=useLocalSearchParams<{periode?:string;bulan?:string}>();
+  const monthly=params.periode==='bulanan';
+  const day=localDay(useClock(),zone);
+  const month=params.bulan && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(params.bulan)?params.bulan:day.slice(0,7);
   const [search,setSearch]=useState('');
-  const valid=/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month);
-  function move(offset:number){
-    const [year,m]=month.split('-').map(Number);
-    setMonth(monthKey(new Date(year,m-1+offset,1)));
-  }
+  const [focus,setFocus]=useState('');
+  const [notice,setNotice]=useState('');
+  const [revision,bump]=useState(0);
   return <Card><Title>Rekap kehadiran</Title>
-    <Choices items={['Hari ini','Bulanan']} value={period} select={setPeriod}/>
-    {period==='Bulanan' && <>
-    <Field label="Bulan presensi (YYYY-MM)" value={month} onChangeText={setMonth}/>
-    <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-      <Button secondary label="Bulan sebelumnya" disabled={!valid} onPress={()=>move(-1)}/>
-      <Button secondary label="Bulan berikutnya" disabled={!valid} onPress={()=>move(1)}/>
-    </View>
-    </>}
+    <ManualEntry rt={rt} day={day} zone={zone} post={post} members={members} saved={(existing,who,shift)=>{
+      setNotice(existing?'Catatan '+who+' sudah ada. Buka catatan untuk melihat atau mengoreksinya.':'Kehadiran '+who+' tersimpan.');
+      router.setParams({periode:'hari-ini'});setSearch('');setFocus(existing?shift:'');bump(n=>n+1);
+    }}/>
+    {!!notice && <Body>{notice}</Body>}
+    <Choices items={['Hari ini','Bulanan']} value={monthly?'Bulanan':'Hari ini'} select={v=>router.setParams({periode:v==='Bulanan'?'bulanan':'hari-ini',bulan:month})}/>
+    {monthly && <MonthPicker value={month} change={bulan=>router.setParams({bulan})}/>}
     <Field label="Cari nama warga" value={search} onChangeText={setSearch}/>
-    {(valid || period==='Hari ini')?<ReportPeriod today={period==='Hari ini'} key={month+period} rt={rt} month={month} search={search}/>:<Body>Isi tahun dan bulan, misalnya 2026-11.</Body>}
+    <ReportPeriod focus={focus} rt={rt} zone={zone} date={monthly?month:day} monthly={monthly} search={search} revision={revision} clear={()=>setSearch('')}/>
   </Card>;
 }

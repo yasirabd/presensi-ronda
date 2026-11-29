@@ -39,13 +39,13 @@ export function Body({ children }: PropsWithChildren) {
   return <Text style={[styles.body, { color: c.textSecondary }]}>{children}</Text>;
 }
 
-type ButtonProps = { label: string; icon?: keyof typeof Ionicons.glyphMap; nativeID?: string; onPress: (event: GestureResponderEvent) => void; secondary?: boolean; quiet?: boolean; disabled?: boolean };
+type ButtonProps = { label: string; icon?: keyof typeof Ionicons.glyphMap; nativeID?: string; selected?:boolean; onPress: (event: GestureResponderEvent) => void; secondary?: boolean; quiet?: boolean; disabled?: boolean };
 
-export function Button({ label, icon, nativeID, onPress, secondary, quiet, disabled }: ButtonProps) {
+export function Button({ label, icon, nativeID, selected, onPress, secondary, quiet, disabled }: ButtonProps) {
   const c = useOwl();
   const [focused, setFocused] = useState(false);
   const color = disabled ? c.textSecondary : quiet ? c.accent : secondary ? c.text : c.onAccent;
-  return <Pressable nativeID={nativeID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}
+  return <Pressable nativeID={nativeID} accessibilityRole="button" accessibilityLabel={label} aria-pressed={selected} accessibilityState={{ disabled: !!disabled, selected }}
     disabled={disabled} onPress={onPress} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     style={({ pressed }) => [styles.button, {
       backgroundColor: quiet ? (pressed ? c.accentSoft : 'transparent') : disabled || secondary ? c.surface : c.accent,

@@ -46,6 +46,8 @@ function Auth({initial,params,onDone,onRegister,onLogin}:AccessProps&{initial:'l
   const [sent,setSent]=useState(false),[busy,setBusy]=useState(false),[resend,setResend]=useState(false);
   const [message,setMessage]=useState(params.error?'Tautan konfirmasi belum berhasil diproses. Masuk kembali atau kirim ulang email.':'');
   const [google,setGoogle]=useState(false);
+  const [inviteIntro,setInviteIntro]=useState<{room:string;name:string;ending:string}|null>(null);
+  const [editPhone,setEditPhone]=useState(false);
   const staged=useRef<SavedDraft|null>(null);
   const code=params.undangan||'',wa=params.wa==='1';
   const [status,setStatus]=useState<'loading'|'active'|'invalid'|'error'>('loading'),[attempt,retry]=useState(0);
@@ -56,8 +58,10 @@ function Auth({initial,params,onDone,onRegister,onLogin}:AccessProps&{initial:'l
     let current=true;
     setStatus('loading');
     if(!uuid.test(code))setStatus('invalid');
-    else void db.rpc('whatsapp_invite_available',{code}).then(({data,error})=>{
-      if(current)setStatus(error?'error':data===true?'active':'invalid');
+    else void db.rpc('invitation_intro',{code}).then(({data,error})=>{
+      if(!current)return;
+      setStatus(error?'error':data?'active':'invalid');
+      if(data){setInviteIntro(data);setProfile(old=>({...old,name:old.name||data.name}));}
     });
     return ()=>{current=false};
   },[wa,initial,code,attempt]);
@@ -122,7 +126,7 @@ function Auth({initial,params,onDone,onRegister,onLogin}:AccessProps&{initial:'l
         let draft:string|undefined;
         if(combined){
           const previous=staged.current,normalized=address.toLowerCase();
-          draft=previous?.profile===profile&&previous.face===face&&previous.email===normalized?previous.id:await stageJoin(code,normalized,profile,face);
+          draft=previous?.profile===profile&&previous.face===face&&previous.email===normalized?previous.id:await stageJoin(code,normalized,profile,face,!editPhone);
           staged.current={id:draft,profile,face,email:normalized};url.searchParams.set('pendaftaran',draft);
         }
         const {data,error}=await db.auth.signUp({email:address,password,options:{
@@ -148,7 +152,7 @@ function Auth({initial,params,onDone,onRegister,onLogin}:AccessProps&{initial:'l
   </Card></NightLogin>;
   const form = <Card>
     <Title>{sent?'Periksa email Anda':mode==='signup'&&(code||wa)?'Pendaftaran warga':titles[mode]}</Title>
-    {combined&&!sent&&<Body>Tahap 1 dari 2. Isi data warga, lalu konfirmasi alamat email Anda.</Body>}
+    {combined&&!sent&&<><Title>Undangan dari {inviteIntro?.room}</Title><Body>Isi formulir, konfirmasi email, lalu tunggu persetujuan pengurus RT.</Body></>}
     {combined&&!sent&&<Button secondary label="Sudah punya akun? Masuk" disabled={busy} onPress={()=>change('login')}/>}
     {wa&&sent&&mode!=='forgot'&&<Body>Tahap 2 dari 2</Body>}
     {manager&&mode==='signup'&&!sent&&<Body>Setelah konfirmasi email, isi nomor RT, RW, dan wilayah Anda.</Body>}
@@ -156,7 +160,7 @@ function Auth({initial,params,onDone,onRegister,onLogin}:AccessProps&{initial:'l
     {mode==='forgot'&&!sent&&<Body>Masukkan email akun Anda untuk menerima tautan penggantian kata sandi.</Body>}
     {!sent&&<>
       {google&&(!manager||mode==='login')&&(mode==='login'||mode==='signup')&&<Button secondary disabled={busy} label="Lanjutkan dengan Google" onPress={googleLogin}/>}
-      {combined&&<ProfileFields profile={profile} change={setProfile}/>}
+      {combined&&<ProfileFields profile={profile} change={setProfile} phoneHint={!editPhone?inviteIntro?.ending:undefined} editPhone={()=>{setEditPhone(true);staged.current=null;}}/>}
       {mode!=='reset'&&<Field label="Alamat email" value={email} autoComplete="email" error={invalid==='email'?message:undefined} onChangeText={value=>{setEmail(value);if(invalid==='email'){setInvalid(null);setMessage('')}}} keyboardType="email-address"/>}
       {mode!=='resend'&&mode!=='forgot'&&<Field key={mode} label={mode==='reset'?'Kata sandi baru':'Kata sandi'} secureTextEntry value={password} autoComplete={mode==='login'?'current-password':'new-password'} error={invalid==='password'?message:undefined} onChangeText={value=>{setPassword(value);if(invalid==='password'){setInvalid(null);setMessage('')}}}/>}
       {(mode==='reset'||mode==='signup')&&<Body>Gunakan minimal 8 karakter.</Body>}
